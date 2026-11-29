@@ -261,7 +261,8 @@ function qrModules(text, forceMask) {
  async function ensureClaim(job){
   if(job.kind!=='receipt'||!config.claimKey)return;
   const o=job.order,total=Number(o.total)||0;if(!(total>0))return;
-  const piasters=Math.round(total*100),pts=Math.floor(piasters/200);if(pts<1)return;
+  const fee=(o.items||[]).reduce(function(a,i){return a+(i&&i.__pos_adjustment&&i.kind==='delivery'?(Number(i.amount)||0):0);},0);
+  const piasters=Math.round(Math.max(0,total-fee)*100),pts=Math.floor(piasters/200);if(pts<1)return;
   const ref=claimRef(o),map=claimStore.get();let e=map[ref];
   if(!e){e={t:claimToken(),reg:false};map[ref]=e;claimStore.set(map);}
   if(!e.reg){
@@ -350,7 +351,7 @@ function qrModules(text, forceMask) {
   const t=report.session,s=report.summary||{},sep='————————————————';
   const row=(label,key,bold)=>[label+': '+money(Number(s[key]||0)),!!bold];
   const lines=[['Mr Juice',true],['ملخص العهدة',true],['تاريخ العمل: '+t.business_date],['الكاشير: '+(t.cashier_name||'كاشير')],[String(t.drawer||'')],['الفتح: '+dateFmt(Date.parse(t.opened_at))+' '+timeFmt(Date.parse(t.opened_at))],['الإغلاق: '+dateFmt(Date.parse(t.closed_at))+' '+timeFmt(Date.parse(t.closed_at))],[sep],['المدفوعات',true],
-   row('مبيعات كاش','cash_sales'),row('مبيعات كارت','card_sales'),row('إجمالي المدفوعات','total_payments',true),row('مرتجعات كاش','cash_refunds'),row('مرتجعات كارت','card_refunds'),row('صافي المدفوعات','net_payments',true),[sep],['حركات الدرج',true],
+   row('مبيعات كاش','cash_sales'),row('مبيعات كارت','card_sales'),...(s.delivery_fees!=null?[row('رسوم دليفري','delivery_fees')]:[]),row('إجمالي المدفوعات','total_payments',true),row('مرتجعات كاش','cash_refunds'),row('مرتجعات كارت','card_refunds'),row('صافي المدفوعات','net_payments',true),[sep],['حركات الدرج',true],
    row('المصروفات','expenses'),row('إضافات نقدية','pay_in'),row('سحب كاش','pay_out'),row('توريد للخزنة','cash_drops')];
   const expenses=(report.entries||[]).filter(e=>e.kind==='expense');
   if(expenses.length){lines.push([sep],['تفاصيل المصروفات',true]);for(const e of expenses){lines.push([e.title+': '+money(Math.abs(Number(e.amount||0)))]);if(e.category)lines.push([e.category]);if(e.note)lines.push([e.note]);}}
@@ -821,13 +822,15 @@ var mag = Math.pow(10, Math.floor(Math.log10(m))), st = [1, 2, 2.5, 4, 5, 8, 10]
 for (var i = 0; i < st.length; i++) if (st[i] * mag >= m) return st[i] * mag;
 return 10 * mag;
 }
+function deliveryFeeOf(x){var adj=(x&&x.adjustments)||[];return adj.reduce(function(s,a){return s+(a&&a.kind==='delivery'?(Number(a.amount)||0):0);},0);}
+function shopTotal(x){return (Number(x&&x.total)||0)-deliveryFeeOf(x);}
 function reportPayments(){return S.orders.filter(function(x){return x.state==='completed'||x.state==='refunded';});}
 function chartSvg() {
 var payments=reportPayments();
 var days=[],bounds=rangeBounds(), first=bounds.start || Math.min.apply(null,payments.map(function(x){return x.ts;}).concat(S.expenses.map(function(x){return x.ts;}),[Date.now()])), firstKey=dateKey(first), lastKey=dateKey(bounds.end-1), count=Math.round((Date.parse(lastKey)-Date.parse(firstKey))/86400000)+1, groups=Math.min(7,count);
 for(var i=0;i<groups;i++){var k=shiftDate(firstKey,Math.floor(i*count/groups)), next=shiftDate(firstKey,Math.floor((i+1)*count/groups));days.push({s:dayBoundary(k),e:dayBoundary(next),sales:0,exp:0,returns:0});}
-payments.forEach(function (x) { days.forEach(function (d) { if (x.ts >= d.s && x.ts < d.e) d.sales += Number(x.total) || 0; }); });
-S.orders.filter(function(x){return x.state==='refunded';}).forEach(function(x){days.forEach(function(d){if(x.refundedAt>=d.s&&x.refundedAt<d.e)d.returns+=Number(x.total)||0;});});
+payments.forEach(function (x) { days.forEach(function (d) { if (x.ts >= d.s && x.ts < d.e) d.sales += shopTotal(x); }); });
+S.orders.filter(function(x){return x.state==='refunded';}).forEach(function(x){days.forEach(function(d){if(x.refundedAt>=d.s&&x.refundedAt<d.e)d.returns+=shopTotal(x);});});
 S.expenses.forEach(function (x) { days.forEach(function (d) { if (x.ts >= d.s && x.ts < d.e) d.exp += Number(x.amount) || 0; }); });
 var max = niceMax(Math.max.apply(null, days.map(function (d) { return Math.max(d.sales,d.exp,d.returns); }).concat([0])));
 var W = 640, H = 240, pl = 52, pr = 8, pt = 12, pb = 30, iw = W - pl - pr, ih = H - pt - pb, gw = iw / days.length, bw = gw * 0.22;
@@ -880,8 +883,8 @@ btn.disabled=true;try{var query=editingProduct?sb.from('products').update(doc).e
 function renderAdmin() {
 var st = rangeStart();
 var sales = reportPayments().filter(function (x) { return inRange(x.ts); }), exps = S.expenses.filter(function (x) { return inRange(x.ts); });
-var tS = sum(sales, function (x) { return x.total; }), tE = sum(exps, function (x) { return x.amount; }), net = tS - tE;
-var cash = sum(sales.filter(function (x) { return x.method !== 'card'; }), function (x) { return x.total; }), card = tS - cash;
+var tS = sum(sales, function (x) { return shopTotal(x); }), tE = sum(exps, function (x) { return x.amount; }), net = tS - tE;
+var cash = sum(sales.filter(function (x) { return x.method !== 'card'; }), function (x) { return shopTotal(x); }), card = tS - cash;
 var avg = sales.length ? tS / sales.length : 0;
 var names = { today: 'اليوم', '7': 'آخر 7 أيام', '30': 'آخر 30 يوم', all: 'كل الفترات', custom: 'الفترة المحددة' };
 var agg = {};
@@ -894,9 +897,9 @@ var cats = catList();
 var refs = S.orders.filter(function (x) { return x.state === 'refunded'; }).sort(function (a, b) { return (b.refundedAt || b.cts) - (a.refundedAt || a.cts); });
 refs = refs.filter(function(x){return inRange(x.refundedAt || x.cts);});
 var refR = refs;
-var tR = sum(refR, function (x) { return x.total; });net=tS-tR-tE;
+var tR = sum(refR, function (x) { return shopTotal(x); });net=tS-tR-tE;
 var months = {}, mkeys = [];
-refs.forEach(function (x) { var t = x.refundedAt || x.cts, k = dateKey(t).slice(0,7); if (!months[k]) { months[k] = { n: 0, t: 0, ts: t }; mkeys.push(k); } months[k].n++; months[k].t += x.total; });
+refs.forEach(function (x) { var t = x.refundedAt || x.cts, k = dateKey(t).slice(0,7); if (!months[k]) { months[k] = { n: 0, t: 0, ts: t }; mkeys.push(k); } months[k].n++; months[k].t += shopTotal(x); });
 var refCard = '<section class="card"><h3>المرتجعات الشهرية <small>' + refs.length + ' مرتجع</small></h3>' +
 (mkeys.length ? '<div class="rows">' + mkeys.map(function (k) { var m = months[k]; return '<div class="row"><div class="t"><b>' + new Date(m.ts).toLocaleDateString('ar-EG-u-nu-latn', {timeZone:'Africa/Cairo', month:'long',year:'numeric'}) + '</b><small class="num">' + m.n + ' طلب مرتجع</small></div><div class="a num neg-v">' + money(m.t) + '</div></div>'; }).join('') + '</div>' +
 '<h3>آخر المرتجعات</h3><div class="rows scroll">' + refs.slice(0, 30).map(function (x) { var t = x.refundedAt || x.cts; return '<div class="row"><div class="t">' + itemsHtml(x) + '<small class="num">' + dateFmt(t) + ' · ' + timeFmt(t) + (x.refundedBy ? ' · ' + esc(x.refundedBy) : '') + '</small>' + (x.reason ? '<small>السبب: ' + esc(x.reason) + '</small>' : '') + '</div><div class="a num neg-v">' + money(x.total) + '</div><span></span></div>'; }).join('') + '</div>' : '<div class="empty">لا توجد مرتجعات</div>') + '</section>';
