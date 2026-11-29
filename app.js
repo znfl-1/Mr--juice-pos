@@ -14,7 +14,7 @@ var NOTE_CHIPS = ['بدون سكر', 'سكر خفيف', 'سكر زيادة', 'س
 var TAGS = ['طلب مستعجل', 'عميل دائم', 'توصيل سريع', 'طلب كبير', 'حفلة', 'مناسبة'];
 var STATE_AR = { active: 'نشط', completed: 'مكتمل', refunded: 'مرتجع', cancelled: 'ملغي' };
 var STAR = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6v36M8.4 15l31.2 18M8.4 33l31.2-18"/></svg>';
-var S = { view: 'pos', cat: null, q: '', method: 'cash', otype: 'dine', typePicked: false, paid: '', range: 'today', dateFrom: '', dateTo: '', discount: 0, deliveryFee: 0, categories: [], productCat: '', productQ: '', armed: '', busy: false, pendingOrder: null, loading: true, role: 'cashier', staff: [], customers: [], cust: null, newCust: false, custQ: '', cuQ: '', orders: [], ofilter: 'active', orderQ: '', selectedOrderId: null, payBusy: false, refundId: null, refundBusy: false, payId: null, payM: 'cash', payPaid: '', note: null, orderNote: '', orderTag: '', products: [], sales: [], expenses: [], cart: {} };
+var S = { view: 'pos', cat: null, q: '', method: 'cash', otype: 'dine', typePicked: false, paid: '', range: 'today', dateFrom: '', dateTo: '', discount: 0, deliveryFee: 0, categories: [], productCat: '', productQ: '', armed: '', busy: false, pendingOrder: null, loading: true, role: 'cashier', staff: [], customers: [], cust: null, newCust: false, custQ: '', cuQ: '', orders: [], ofilter: 'active', orderQ: '', selectedOrderId: null, payBusy: false, refundId: null, refundBusy: false, payId: null, printedReceipts: null, payM: 'cash', payPaid: '', note: null, orderNote: '', orderTag: '', products: [], sales: [], expenses: [], cart: {} };
 var db = null, mode = 'local', LS = 'pos_sys_v2_';
 var SB_URL = 'https://njrejjufurycusjhzfdv.supabase.co';
 var SB_KEY = 'sb_publishable_QTk_CJO1kCz53R32-JNgBg_2vTq-Lvu';
@@ -570,7 +570,7 @@ else if (x.state === 'active') acts = '<button class="btn sm" data-pay="' + esc(
 else if (x.state === 'completed' && S.role === 'admin') acts = delBtn('orefund', x.id, 'مرتجع');
 if (((window.JuicePrint && JuicePrint.available) || window.ipadPrintOrderPaper) && (x.state === 'active' || x.state === 'completed')) {
 acts += '<button class="btn sm" data-print="' + esc(x.id) + '" data-role="kitchen">طباعة المطبخ</button>';
-if (x.state === 'completed') acts += '<button class="btn sm" data-print="' + esc(x.id) + '" data-role="cashier">طباعة الإيصال</button>';
+acts += '<button class="btn sm" data-print="' + esc(x.id) + '" data-role="cashier">طباعة الإيصال</button>';
 }
 return '<article class="ord"><header class="order-head"><div class="order-id"><b>طلب <span class="num">#'+(nums[x.id]||x.number)+'</span></b><span class="pill st-'+x.state+'">'+STATE_AR[x.state]+'</span></div><strong class="order-amount num">'+money(Number(x.total))+'</strong></header><div class="order-meta">'+meta+'</div><div class="order-items">'+itemRows+'</div><div class="order-staff">'+staff+'</div>'+(cust?'<div class="order-customer">'+cust+'</div>':'')+((adjustmentSummary||info)?'<div class="order-extra">'+adjustmentSummary+info+'</div>':'')+(acts?'<footer class="acts">'+acts+'</footer>':'')+'</article>';
 
@@ -823,7 +823,7 @@ var btn = $('#pay-ok'); S.payBusy=true;btn.disabled = true;
 try {
 await orderUpdate(o.id, { state: 'completed', method: S.payM, paid: S.payM === 'cash' && paid!==null ? paid : null });
 $('#payscrim').hidden = true; S.payId = null; toast('تم تحصيل الطلب ' + money(o.total));
-try { if (window.ipadPrintOrderPaper && window.ipadPrintIsCashierHost && window.ipadPrintIsCashierHost()) { window.ipadPrintOrderPaper({ number: todayNums()[o.id] || o.number, cts: o.cts, type: o.type, method: S.payM, total: o.total, paid: S.payM === 'cash' && paid !== null ? paid : null, customer: o.customer, items: o.items, adjustments: o.adjustments, createdByName: o.createdByName, paidByName: o.paidByName }, 'receipt').catch(function (e) { toast('اتحصّل الطلب بس الإيصال متطبعش: ' + e.message); }); } } catch (e) {}
+try { if (window.ipadPrintOrderPaper && window.ipadPrintIsCashierHost && window.ipadPrintIsCashierHost()) { if (S.printedReceipts && S.printedReceipts.has(o.id)) { S.printedReceipts.delete(o.id); } else { window.ipadPrintOrderPaper({ number: todayNums()[o.id] || o.number, cts: o.cts, type: o.type, method: S.payM, total: o.total, paid: S.payM === 'cash' && paid !== null ? paid : null, customer: o.customer, items: o.items, adjustments: o.adjustments, createdByName: o.createdByName, paidByName: o.paidByName }, 'receipt').catch(function (e) { toast('اتحصّل الطلب بس الإيصال متطبعش: ' + e.message); }); } } } catch (e) {}
 } catch (e) { toast('تعذر التحصيل، ربما الطلب اتغيّر. حدّث الصفحة'); }
 S.payBusy=false;btn.disabled = false;
 }
@@ -886,6 +886,7 @@ if (pr.error) throw pr.error;
 if (window.JuicePrint && JuicePrint.available) { await JuicePrint.send(order, t.dataset.role, todayNums()[order.id] || order.number, pr.data); }
 else if (window.ipadPrintOrderPaper) { await window.ipadPrintOrderPaper({ number: todayNums()[order.id] || order.number, cts: order.cts, type: order.type, method: order.method, total: order.total, paid: order.paid, customer: order.customer, items: order.items, adjustments: order.adjustments, createdByName: order.createdByName, paidByName: order.paidByName }, t.dataset.role === 'kitchen' ? 'kitchen' : 'receipt'); }
 else throw new Error('no print path');
+if (t.dataset.role === 'cashier' && order.state === 'active') { if (!S.printedReceipts) S.printedReceipts = new Set(); S.printedReceipts.add(order.id); }
 toast('تم إرسال البيانات للطابعة؛ راجع خروج الورقة');
 } catch (err) { toast('تعذر تأكيد الطباعة. راجع الطابعة قبل إعادة المحاولة.'); }
 finally { t.disabled = false; }
@@ -949,7 +950,7 @@ if (t.id === 'ordnote-x') { $('#ordnotescrim').hidden = true; return; }
 if (t.id === 'oa-more') { $('#omorescrim').hidden = false; return; }
 if (t.id === 'omore-x') { $('#omorescrim').hidden = true; return; }
 if (t.id === 'om-pay') { $('#omorescrim').hidden = true; var bp = document.querySelector('#view-orders [data-pay="' + S.selectedOrderId + '"]'); if (bp) { bp.click(); } else toast('الطلب المحدد مش نشط'); return; }
-if (t.id === 'om-receipt') { $('#omorescrim').hidden = true; var br = document.querySelector('#view-orders [data-print="' + S.selectedOrderId + '"][data-role="cashier"]'); if (br) { br.click(); } else toast('الإيصال بيطبع للطلبات المغلقة بس'); return; }
+if (t.id === 'om-receipt') { $('#omorescrim').hidden = true; var br = document.querySelector('#view-orders [data-print="' + S.selectedOrderId + '"][data-role="cashier"]'); if (br) { br.click(); } else toast('طباعة الإيصال مش متاحة للطلب المحدد'); return; }
 if (t.id === 'om-refund') { $('#omorescrim').hidden = true; var bf = document.querySelector('#view-orders [data-del="orefund:' + S.selectedOrderId + '"]'); if (bf) { bf.click(); } else toast('المرتجع للأدمن على الطلبات المغلقة بس'); return; }
 if (t.id === 'om-pickup') { $('#omorescrim').hidden = true; var o2 = S.orders.find(function (x) { return x.id === S.selectedOrderId; }); if (o2 && window.ipadPrintOrderPaper) { window.ipadPrintOrderPaper({ number: todayNums()[o2.id] || o2.number, cts: o2.cts, type: o2.type, method: o2.method, total: o2.total, paid: o2.paid, customer: o2.customer, items: o2.items, adjustments: o2.adjustments, createdByName: o2.createdByName, paidByName: o2.paidByName }, 'pickup').then(function () { toast('تم إرسال ورقة التجهيز للطابعة'); }).catch(function (e) { toast('تعذر طباعة ورقة التجهيز: ' + e.message); }); } else toast('اختر طلب الأول'); return; }
 if (t.id === 'more-orders') { $('#morescrim').hidden = true; return setView('orders'); }
