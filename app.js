@@ -94,7 +94,7 @@ const ipadPrint = (() => {
   }else{pair('Type:',type);pair('Guests:','1');pair('Device:',o.created_by_name||'Cashier');pair('Date:',stamp(date).split(',')[0]);pair('Time:',new Date(date).toLocaleTimeString('en-US',{timeZone:'Africa/Cairo'}));rule();center('New');rule();}
   for(const i of items){const label=(receipt?String(i.b||i.n||'').split(' · ').slice(-1)[0]:String(i.b||i.n||''))+(i.b&&i.z?' '+i.z:'');
    y+=Math.max(text(i.q,pad,'left',size,false,58),text(label,receipt?76:80,'left',size,false,receipt?265:476),receipt?text(price(i.q*i.p),564,'right',size,false,211):0);
-   if(i.note&&job.settings[{receipt:'receipt_notes',pickup:'pickup_notes',kitchen:'kitchen_notes'}[k]])y+=text('ملاحظة: '+i.note,80,'left',22,false,470);
+   if(i.note&&job.settings[{receipt:'receipt_notes',pickup:'pickup_notes',kitchen:'kitchen_notes'}[k]])y+=text('ملاحظة: '+i.note,80,'left',receipt?22:size,false,470);
    if(!receipt)rule();
   }
   if(receipt){rule();const adjustments=o.items.filter(i=>i.__pos_adjustment);if(adjustments.length)pair('Subtotal',price(items.reduce((a,i)=>a+i.q*i.p,0)));
