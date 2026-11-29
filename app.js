@@ -713,6 +713,7 @@ if (paid >= total) { cc.style.color = 'var(--good)'; $('#cpay-change-v').textCon
 else { cc.style.color = 'var(--bad)'; $('#cpay-change-v').textContent = money(total - paid); $('#cpay-change-l').textContent = 'ناقص'; }
 } else cc.hidden = true;
 }
+var tn = $('#type-now'); if (tn) tn.textContent = ({ dine: 'صالة', take: 'تيك أواي', delivery: 'دليفري' })[S.otype] || 'صالة';
 var om = $('#order-meta');
 if (om) { var oh = ''; if (S.orderTag) oh += '<button class="chip" id="om-tag" aria-pressed="true">وسم: ' + esc(S.orderTag) + ' ✕</button>'; if (S.orderNote) oh += '<button class="chip" id="om-note" aria-pressed="true">ملاحظة: ' + esc(S.orderNote) + ' ✕</button>'; om.innerHTML = oh; }
 }
@@ -952,7 +953,7 @@ return r.data.id;
 }
 function renderCust(force) {
 var host = $('#cust'); host.hidden = S.otype !== 'delivery';
-if (S.otype !== 'delivery') { var cs0 = $('#custscrim'); if (cs0) cs0.hidden = true; }
+if (S.otype !== 'delivery') { var cs0 = $('#custscrim'); if (cs0) cs0.hidden = true; host.innerHTML = ''; }
 if (!host.hidden) {
 var sel = S.customers.find(function (x) { return x.id === S.cust; });
 host.innerHTML = sel ? '<div class="custsel"><div><b>' + esc(sel.name) + '</b> <span class="num">' + esc(sel.phone) + '</span><small class="note" style="display:block">' + esc(sel.address || 'بدون عنوان') + '</small></div><button class="del" id="c-open">تغيير</button></div>' : '<button class="btn ghost sm" id="c-open" style="width:100%">اختيار عميل الدليفري</button>';
@@ -1223,6 +1224,7 @@ if (t.dataset.pay) return openPay(t.dataset.pay);
 if (t.dataset.pm) { S.payM = t.dataset.pm; return updatePay(); }
 if (t.id === 'pay-ok') return confirmPay();
 if (t.id === 'pay-x') { if(S.payBusy)return; $('#payscrim').hidden = true; S.payId = null; return; }
+if (t.id === 'type-change') { if (!basketLocked()) openTypeSheet(); return; }
 if (t.id === 'c-open') { openCustSheet(); return; }
 if (t.id === 'cust-x') { closeCustSheet(); return; }
 if (t.dataset.cust) { S.cust = t.dataset.cust; closeCustSheet(); return renderCust(true); }
