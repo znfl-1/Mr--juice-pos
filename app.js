@@ -949,18 +949,27 @@ return r.data.id;
 }
 function renderCust(force) {
 var host = $('#cust'); host.hidden = S.otype !== 'delivery';
-if (host.hidden) return;
+if (S.otype !== 'delivery') { var cs0 = $('#custscrim'); if (cs0) cs0.hidden = true; }
+if (!host.hidden) {
+var sel = S.customers.find(function (x) { return x.id === S.cust; });
+host.innerHTML = sel ? '<div class="custsel"><div><b>' + esc(sel.name) + '</b> <span class="num">' + esc(sel.phone) + '</span><small class="note" style="display:block">' + esc(sel.address || 'بدون عنوان') + '</small></div><button class="del" id="c-open">تغيير</button></div>' : '<button class="btn ghost sm" id="c-open" style="width:100%">اختيار عميل الدليفري</button>';
+}
+renderCustSheet(force);
+}
+function renderCustSheet(force) {
+var scrim = $('#custscrim'); if (!scrim || scrim.hidden) return;
+var host = $('#cust-sheet'); if (!host) return;
 var a = document.activeElement; if (!force && a && host.contains(a)) return;
 var sel = S.customers.find(function (x) { return x.id === S.cust; });
-if (sel) {
-host.innerHTML = '<div class="custsel"><div><b>' + esc(sel.name) + '</b> <span class="num">' + esc(sel.phone) + '</span><small class="note" style="display:block">' + esc(sel.address || 'بدون عنوان') + '</small></div><button class="del" id="c-clear">تغيير</button></div>';
-} else if (S.newCust) {
+if (S.newCust) {
 host.innerHTML = '<div class="custform"><input class="in" id="c-name" placeholder="اسم العميل" autocomplete="off"><input class="in num" id="c-phone" inputmode="tel" placeholder="رقم الموبايل" autocomplete="off"><input class="in" id="c-addr" placeholder="العنوان" autocomplete="off"><div class="seg"><button class="btn sm" id="c-save">حفظ واختيار</button><button class="btn ghost sm" id="c-cancel">رجوع</button></div></div>';
 } else {
-host.innerHTML = '<input class="in" id="c-q" type="search" placeholder="ابحث عن عميل بالاسم أو الموبايل" autocomplete="off" value="' + esc(S.custQ) + '"><div id="c-list" class="custlist"></div><button class="btn ghost sm" id="c-new">+ عميل جديد</button>';
+host.innerHTML = (sel ? '<div class="custsel"><div><b>' + esc(sel.name) + '</b> <span class="num">' + esc(sel.phone) + '</span></div><button class="del" id="c-clear">إلغاء الاختيار</button></div>' : '') + '<input class="in" id="c-q" type="search" placeholder="ابحث عن عميل بالاسم أو الموبايل" autocomplete="off" value="' + esc(S.custQ) + '"><div id="c-list" class="custlist"></div><button class="btn ghost sm" id="c-new">+ عميل جديد</button>';
 renderCustList();
 }
 }
+function openCustSheet() { var s = $('#custscrim'); if (!s) return; s.hidden = false; renderCustSheet(true); var q = $('#c-q'); if (q) setTimeout(function () { try { q.focus(); } catch (e) {} }, 80); }
+function closeCustSheet() { var s = $('#custscrim'); if (s) s.hidden = true; }
 function renderCustList() {
 var l = $('#c-list'); if (!l) return;
 var res = S.customers.filter(function (c) { return custMatch(c, S.custQ); }).slice(0, 5);
@@ -1126,13 +1135,13 @@ var p = S.products.find(function (x) { return x.id === t.dataset.p; }); if (!p) 
 if (!Object.keys(S.cart).length && !S.typePicked) { pendingTypePid = p.id; openTypeSheet(); return; }
 return p.sizes ? openSheet(p) : addToCart(p.id + '|');
 }
-if (t.dataset.typepick) { S.otype = t.dataset.typepick; S.typePicked = true; if (S.otype !== 'delivery') { S.deliveryFee = 0; $('#delivery-fee').value = ''; } $('#scrim').hidden = true; renderCart(); renderCust(true); if (S.otype === 'delivery') { var cv = $('#cust'); if (cv) setTimeout(function () { cv.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60); } var pp = S.products.find(function (x) { return x.id === pendingTypePid; }); pendingTypePid = null; if (pp) { if (pp.sizes) openSheet(pp); else addToCart(pp.id + '|'); } return; }
+if (t.dataset.typepick) { S.otype = t.dataset.typepick; S.typePicked = true; if (S.otype !== 'delivery') { S.deliveryFee = 0; $('#delivery-fee').value = ''; } $('#scrim').hidden = true; renderCart(); renderCust(true); if (S.otype === 'delivery' && !S.cust) openCustSheet(); var pp = S.products.find(function (x) { return x.id === pendingTypePid; }); pendingTypePid = null; if (pp) { if (pp.sizes) openSheet(pp); else addToCart(pp.id + '|'); } return; }
 if (t.dataset.size) { $('#scrim').hidden = true; return addToCart(t.dataset.pid + '|' + t.dataset.size); }
 if (t.id === 'sheet-x') { $('#scrim').hidden = true; return; }
 if (t.dataset.inc) { S.cart[t.dataset.inc]++; return renderPos(); }
 if (t.dataset.dec) { var k = t.dataset.dec; S.cart[k]--; if (S.cart[k] <= 0) delete S.cart[k]; if (!Object.keys(S.cart).length) S.typePicked = false; return renderPos(); }
 if (t.dataset.m) { S.method = t.dataset.m; return renderCart(); }
-if (t.dataset.t) { S.otype = t.dataset.t; S.typePicked = true; if(S.otype!=='delivery'){S.deliveryFee=0;$('#delivery-fee').value='';} renderCart(); renderCust(true); if (S.otype === 'delivery') { var cv2 = $('#cust'); if (cv2) setTimeout(function () { cv2.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60); } return; }
+if (t.dataset.t) { S.otype = t.dataset.t; S.typePicked = true; if(S.otype!=='delivery'){S.deliveryFee=0;$('#delivery-fee').value='';} renderCart(); renderCust(true); if (S.otype === 'delivery' && !S.cust) openCustSheet(); return; }
 if(t.id==='clear'&&S.role!=='admin'&&Object.keys(S.cart).length){return CancelSecurity.open(null,function(){S.cart={};S.typePicked=false;clearAdjustments();S.paid='';$('#paid').value='';S.orderNote='';S.orderTag='';renderPos();});}
 if (t.id === 'clear') { S.cart = {}; S.typePicked = false; clearAdjustments(); S.paid = ''; $('#paid').value = ''; S.orderNote = ''; S.orderTag = ''; return renderPos(); }
 if (t.id === 'cu-import') { var cf = $('#cu-file'); if (cf) cf.click(); return; }
@@ -1211,14 +1220,16 @@ if (t.dataset.pay) return openPay(t.dataset.pay);
 if (t.dataset.pm) { S.payM = t.dataset.pm; return updatePay(); }
 if (t.id === 'pay-ok') return confirmPay();
 if (t.id === 'pay-x') { if(S.payBusy)return; $('#payscrim').hidden = true; S.payId = null; return; }
-if (t.dataset.cust) { S.cust = t.dataset.cust; return renderCust(true); }
+if (t.id === 'c-open') { openCustSheet(); return; }
+if (t.id === 'cust-x') { closeCustSheet(); return; }
+if (t.dataset.cust) { S.cust = t.dataset.cust; closeCustSheet(); return renderCust(true); }
 if (t.id === 'c-clear') { S.cust = null; S.custQ = ''; return renderCust(true); }
 if (t.id === 'c-new') { S.newCust = true; return renderCust(true); }
 if (t.id === 'c-cancel') { S.newCust = false; return renderCust(true); }
 if (t.id === 'c-save') {
 t.disabled = true;
 var cid = await saveCustomer($('#c-name').value, $('#c-phone').value, $('#c-addr').value);
-if (cid) { S.cust = cid; S.newCust = false; renderCust(true); } else t.disabled = false;
+if (cid) { S.cust = cid; S.newCust = false; closeCustSheet(); renderCust(true); } else t.disabled = false;
 return;
 }
 if (t.id === 'cu-add') {
