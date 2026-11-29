@@ -60,6 +60,219 @@ const ipadPrint = (() => {
   }
   return xml;
  }
+function qrModules(text, forceMask) {
+  var data = [];
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i);
+    if (c < 0x80) data.push(c);
+    else if (c < 0x800) { data.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f)); }
+    else { data.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)); }
+  }
+  var EC = [[10,[[1,16]]],[16,[[1,28]]],[26,[[1,44]]],[18,[[2,32]]],[24,[[2,43]]],[16,[[4,27]]],[18,[[4,31]]],[22,[[2,38],[2,39]]],[22,[[3,36],[2,37]]],[26,[[4,43],[1,44]]]];
+  var AL = [[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50]];
+  var REM = [0,7,7,7,7,7,0,0,0,0];
+  var VINFO = {7:0x07c94, 8:0x085bc, 9:0x09a99, 10:0x0a4d3};
+  var ver = 0, dcTotal = 0, ecLen = 0, groups = null;
+  for (var v = 1; v <= 10; v++) {
+    var e = EC[v - 1], dc = 0;
+    for (var g = 0; g < e[1].length; g++) dc += e[1][g][0] * e[1][g][1];
+    if (data.length <= dc - (v <= 9 ? 2 : 3)) { ver = v; ecLen = e[0]; groups = e[1]; dcTotal = dc; break; }
+  }
+  if (!ver) throw new Error('qr: too long');
+  var bits = [];
+  function put(val, len) { for (var i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); }
+  put(4, 4); put(data.length, ver <= 9 ? 8 : 16);
+  for (i = 0; i < data.length; i++) put(data[i], 8);
+  var capBits = dcTotal * 8;
+  put(0, Math.min(4, capBits - bits.length));
+  while (bits.length % 8) bits.push(0);
+  var dataCw = [];
+  for (i = 0; i < bits.length; i += 8) { var b = 0; for (var j = 0; j < 8; j++) b = (b << 1) | bits[i + j]; dataCw.push(b); }
+  var padB = [0xec, 0x11], pi = 0;
+  while (dataCw.length < dcTotal) dataCw.push(padB[pi++ % 2]);
+  // GF(256)
+  var EXP = [], LOG = [];
+  (function () { var x = 1; for (var i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; } for (var i = 255; i < 512; i++) EXP[i] = EXP[i - 255]; })();
+  function gfMul(a, b) { return a && b ? EXP[LOG[a] + LOG[b]] : 0; }
+  function polyMul(p, q) { var r = new Array(p.length + q.length - 1).fill(0); for (var i = 0; i < p.length; i++) for (var j = 0; j < q.length; j++) r[i + j] ^= gfMul(p[i], q[j]); return r; }
+  var gen = [1];
+  for (i = 0; i < ecLen; i++) gen = polyMul(gen, [1, EXP[i]]);
+  function rsEc(block) {
+    var res = new Array(ecLen).fill(0);
+    for (var i = 0; i < block.length; i++) {
+      var coef = block[i] ^ res[0];
+      res.shift(); res.push(0);
+      if (coef) for (var j = 0; j < ecLen; j++) res[j] ^= gfMul(gen[j + 1], coef);
+    }
+    return res;
+  }
+  var blocks = [], idx = 0;
+  for (g = 0; g < groups.length; g++) for (var nb = 0; nb < groups[g][0]; nb++) {
+    var d = dataCw.slice(idx, idx + groups[g][1]); idx += groups[g][1];
+    blocks.push({ d: d, e: rsEc(d) });
+  }
+  var finalCw = [], maxD = 0;
+  blocks.forEach(function (bl) { if (bl.d.length > maxD) maxD = bl.d.length; });
+  for (i = 0; i < maxD; i++) blocks.forEach(function (bl) { if (i < bl.d.length) finalCw.push(bl.d[i]); });
+  for (i = 0; i < ecLen; i++) blocks.forEach(function (bl) { finalCw.push(bl.e[i]); });
+  var finalBits = [];
+  finalCw.forEach(function (cw) { for (var j = 7; j >= 0; j--) finalBits.push((cw >>> j) & 1); });
+  for (i = 0; i < REM[ver - 1]; i++) finalBits.push(0);
+  // Matrix
+  var size = ver * 4 + 17;
+  function blank(fill) { var m = []; for (var r = 0; r < size; r++) { m.push(new Array(size).fill(fill)); } return m; }
+  var func = blank(false);
+  function setupBase() {
+    var mod = blank(false);
+    function setF(r, c, val) { if (r >= 0 && r < size && c >= 0 && c < size) { mod[r][c] = val; func[r][c] = true; } }
+    function finder(x, y) {
+      for (var dy = -1; dy <= 7; dy++) for (var dx = -1; dx <= 7; dx++) {
+        var xx = x + dx, yy = y + dy;
+        var dark = (dx >= 0 && dx <= 6 && (dy === 0 || dy === 6)) || (dy >= 0 && dy <= 6 && (dx === 0 || dx === 6)) || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4);
+        setF(yy, xx, dark);
+      }
+    }
+    finder(0, 0); finder(size - 7, 0); finder(0, size - 7);
+    var centers = AL[ver - 1];
+    for (var a = 0; a < centers.length; a++) for (var b2 = 0; b2 < centers.length; b2++) {
+      var cx = centers[a], cy = centers[b2];
+      if (func[cy][cx]) continue;
+      for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+        setF(cy + dy, cx + dx, Math.max(Math.abs(dx), Math.abs(dy)) === 2 || (dx === 0 && dy === 0));
+      }
+    }
+    for (i = 8; i < size - 8; i++) { setF(6, i, i % 2 === 0); setF(i, 6, i % 2 === 0); }
+    setF(size - 8, 8, true); // dark module
+    // reserve format info
+    for (i = 0; i < 9; i++) { if (i !== 6) { func[8][i] = true; func[i][8] = true; } }
+    for (i = 0; i < 8; i++) { func[8][size - 1 - i] = true; func[size - 1 - i][8] = true; }
+    if (ver >= 7) {
+      var vb = VINFO[ver];
+      for (i = 0; i < 18; i++) {
+        var bit = ((vb >>> i) & 1) === 1;
+        var ra = Math.floor(i / 3), cb = i % 3;
+        setF(ra, size - 11 + cb, bit); setF(size - 11 + cb, ra, bit);
+      }
+    }
+    return mod;
+  }
+  var MASKS = [
+    function (r, c) { return (r + c) % 2 === 0; },
+    function (r, c) { return r % 2 === 0; },
+    function (r, c) { return c % 3 === 0; },
+    function (r, c) { return (r + c) % 3 === 0; },
+    function (r, c) { return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; },
+    function (r, c) { return (r * c) % 2 + (r * c) % 3 === 0; },
+    function (r, c) { return ((r * c) % 2 + (r * c) % 3) % 2 === 0; },
+    function (r, c) { return ((r + c) % 2 + (r * c) % 3) % 2 === 0; }
+  ];
+  function formatBits(mask) {
+    var data5 = mask; // EC level M = 0b00
+    var d = data5 << 10;
+    var g2 = 0x537;
+    for (var dg = 14; dg >= 10; dg--) if ((d >>> dg) & 1) d ^= g2 << (dg - 10);
+    return ((data5 << 10) | (d & 0x3ff)) ^ 0x5412;
+  }
+  function placeFormat(mod, mask) {
+    var f = formatBits(mask);
+    function s(i) { return ((f >>> (14 - i)) & 1) === 1; }
+    for (var i = 0; i <= 5; i++) mod[8][i] = s(i);
+    mod[8][7] = s(6); mod[8][8] = s(7); mod[7][8] = s(8);
+    for (i = 9; i < 15; i++) mod[14 - i][8] = s(i);
+    for (i = 0; i < 7; i++) mod[size - 1 - i][8] = s(i);
+    for (i = 7; i < 15; i++) mod[8][size - 15 + i] = s(i);
+    mod[size - 8][8] = true;
+  }
+  function buildWithMask(mask) {
+    func = blank(false);
+    var mod = setupBase();
+    var bi = 0, inc = -1;
+    for (var col = size - 1; col > 0; col -= 2) {
+      if (col === 6) col--;
+      for (var r = 0; r < size; r++) {
+        var row = inc < 0 ? size - 1 - r : r;
+        for (var c = 0; c < 2; c++) {
+          var xx = col - c;
+          if (func[row][xx]) continue;
+          var val = bi < finalBits.length ? finalBits[bi] : 0;
+          bi++;
+          if (MASKS[mask](row, xx)) val ^= 1;
+          mod[row][xx] = val === 1;
+        }
+      }
+      inc = -inc;
+    }
+    placeFormat(mod, mask);
+    return mod;
+  }
+  function penalty(mod) {
+    var score = 0, r, c, i2;
+    // N1 runs
+    function runs(line) {
+      var s = 0, run = 1;
+      for (var i = 1; i <= line.length; i++) {
+        if (i < line.length && line[i] === line[i - 1]) run++;
+        else { if (run >= 5) s += 3 + (run - 5); run = 1; }
+      }
+      return s;
+    }
+    for (r = 0; r < size; r++) { score += runs(mod[r]); var colArr = []; for (c = 0; c < size; c++) colArr.push(mod[c][r]); score += runs(colArr); }
+    // N2 blocks
+    for (r = 0; r < size - 1; r++) for (c = 0; c < size - 1; c++) {
+      var v0 = mod[r][c];
+      if (mod[r][c + 1] === v0 && mod[r + 1][c] === v0 && mod[r + 1][c + 1] === v0) score += 3;
+    }
+    // N3 finder-like
+    function n3(line) {
+      var s = 0;
+      for (var i = 0; i + 7 <= line.length; i++) {
+        if (line[i] && !line[i + 1] && line[i + 2] && line[i + 3] && line[i + 4] && !line[i + 5] && line[i + 6]) {
+          var before = 0; for (var k = i - 1; k >= 0 && !line[k] && before < 4; k--) before++;
+          var after = 0; for (var k2 = i + 7; k2 < line.length && !line[k2] && after < 4; k2++) after++;
+          if (before >= 4 || after >= 4) s += 40;
+        }
+      }
+      return s;
+    }
+    for (r = 0; r < size; r++) { score += n3(mod[r]); var colArr2 = []; for (c = 0; c < size; c++) colArr2.push(mod[c][r]); score += n3(colArr2); }
+    // N4 proportion
+    var dark = 0;
+    for (r = 0; r < size; r++) for (c = 0; c < size; c++) if (mod[r][c]) dark++;
+    var pct = dark * 100 / (size * size);
+    var lo = Math.floor(pct / 5) * 5, hi = lo + 5;
+    score += Math.min(Math.abs(lo - 50), Math.abs(hi - 50)) / 5 * 10;
+    return score;
+  }
+  var best = null, bestMask = 0, bestScore = Infinity;
+  var masksToTry = (typeof forceMask === 'number') ? [forceMask] : [0, 1, 2, 3, 4, 5, 6, 7];
+  masksToTry.forEach(function (m) {
+    var mod = buildWithMask(m);
+    var sc = penalty(mod);
+    if (sc < bestScore) { bestScore = sc; best = mod; bestMask = m; }
+  });
+  return { version: ver, mask: bestMask, size: size, modules: best };
+}
+
+ const CLAIM_SITE='https://cjqzgtvimyplqxxwrbuq.supabase.co', CLAIM_PUB='sb_publishable_hXkJGs7M3qbu1f8U9jeKig_LPWPxjQx';
+ const claimStore={get(){try{return JSON.parse(localStorage.getItem('mr-cashier-claim-tokens-v1')||'{}');}catch(e){return{};}},set(m){try{localStorage.setItem('mr-cashier-claim-tokens-v1',JSON.stringify(m));}catch(e){}}};
+ function claimRef(o){const d=new Date(o.created_at||Date.now());return 'POS-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'-'+(o.day_number||o.number||'');}
+ function claimToken(){const a=new Uint8Array(20);crypto.getRandomValues(a);return Array.from(a,function(b){return b.toString(16).padStart(2,'0');}).join('');}
+ async function sha256hex(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return Array.from(new Uint8Array(b),function(x){return x.toString(16).padStart(2,'0');}).join('');}
+ async function ensureClaim(job){
+  if(job.kind!=='receipt'||!config.claimKey)return;
+  const o=job.order,total=Number(o.total)||0;if(!(total>0))return;
+  const piasters=Math.round(total*100),pts=Math.floor(piasters/200);if(pts<1)return;
+  const ref=claimRef(o),map=claimStore.get();let e=map[ref];
+  if(!e){e={t:claimToken(),reg:false};map[ref]=e;claimStore.set(map);}
+  if(!e.reg){
+   try{
+    const r=await fetch(CLAIM_SITE+'/rest/v1/rpc/pos_claim_register',{method:'POST',headers:{apikey:CLAIM_PUB,Authorization:'Bearer '+CLAIM_PUB,'Content-Type':'application/json'},body:JSON.stringify({p_token_hash:await sha256hex(e.t),p_points:pts,p_amount_piasters:piasters,p_pos_ref:ref,p_key:config.claimKey})});
+    const j=await r.json().catch(function(){return null;});
+    if(j&&j.ok){e.reg=true;e.pts=pts;map[ref]=e;claimStore.set(map);}
+   }catch(err){}
+  }
+  if(e.reg)o.claim={token:e.t,points:e.pts||pts};
+ }
  async function paperLayout(job,items){
   const o=job.order,k=job.kind,num=o.day_number||o.number;
   let cfg={};try{cfg=JSON.parse(localStorage.getItem('mrjuice_receipt_design')||'{}')||{};}catch{}
@@ -102,6 +315,7 @@ const ipadPrint = (() => {
    if(o.paid!=null&&o.paid>o.total)amountRow('Change',price(o.paid-o.total));rule();
    if(cfg.show_product_count!==false)center('Products Count '+items.reduce((a,i)=>a+Number(i.q),0),size);
    if(cfg.footer)center(cfg.footer,22);if(cfg.delivery_phone!=='')center('For delivery: '+(cfg.delivery_phone||'0402232302'),30);
+   if(o.claim&&o.claim.token){try{const qr=qrModules('https://mr-juice-delivry.vercel.app/?claim='+o.claim.token),n=qr.size,qs=232,cell=qs/n,x0=(width-qs)/2,y0=y+26;ops.push(()=>{c.fillStyle='black';for(let r=0;r<n;r++)for(let cc=0;cc<n;cc++)if(qr.modules[r][cc])c.fillRect(x0+cc*cell,y0+r*cell,Math.ceil(cell),Math.ceil(cell));});y=y0+qs+10;center('امسح الـ QR واكسب '+o.claim.points+' نقطة في موقع Mr Juice',24,true);center('النقاط صالحة ٧ أيام وبتتضاف لحسابك في الموقع',20);}catch(e){}}
   }
   const height=Math.ceil(y+12);let xml='';
   for(let start=0;start<height;start+=256){tile.height=Math.min(256,height-start);c.fillStyle='white';c.fillRect(0,0,width,tile.height);c.save();c.translate(0,-start);for(const draw of ops)draw();c.restore();
@@ -115,6 +329,7 @@ const ipadPrint = (() => {
   if(!enabled[k])return '';
   const items=o.items.filter(i=>!i.__pos_adjustment&&(receipt||s.category_routes?.[i.category||String(i.b||'').split(' · ').slice(0,-1).join(' · ')]?.[k]!==false));
   if(!receipt&&!items.length)return '';
+  if(receipt)await ensureClaim(job);
   if(receipt||k==='pickup'||k==='kitchen')return paperLayout(job,items);
   const lines=[['Mr Juice'],['طلب #'+(o.day_number||o.number),true],[{receipt:'إيصال العميل',pickup:'تجهيز',kitchen:'المطبخ'}[k]+' · '+(TYPE[o.order_type]||'')],[dateFmt(Date.parse(o.created_at))+' · '+timeFmt(Date.parse(o.created_at))]];
   if(o.customer)lines.push([o.customer.name||''],[o.customer.phone||''],[o.customer.address||'']);
@@ -172,7 +387,7 @@ const ipadPrint = (() => {
  function mount(){
   let panel=document.getElementById('ipad-panel');
   if(!panel){panel=document.createElement('details');panel.id='ipad-panel';panel.className='card';document.getElementById('view-printing').append(panel);panel.open=true;}
-  function draw(){panel.innerHTML='<summary>الطباعة من هذا الجهاز</summary><p id="ipad-status" role="status"></p><button type="button" class="btn" id="ipad-toggle"></button> <button type="button" class="chip" id="ipad-kitchen"></button> <button type="button" class="chip" id="ipad-cash-test">اختبار إيصال الكاشير</button>';
+  function draw(){panel.innerHTML='<summary>الطباعة من هذا الجهاز</summary><p id="ipad-status" role="status"></p><button type="button" class="btn" id="ipad-toggle"></button> <button type="button" class="chip" id="ipad-kitchen"></button> <button type="button" class="chip" id="ipad-cash-test">اختبار إيصال الكاشير</button><div style="margin-top:10px"><input type="password" id="ipad-claim-key" placeholder="مفتاح تسجيل نقاط الإيصال (QR)" autocomplete="off"> <button type="button" class="chip" id="ipad-claim-save">حفظ مفتاح النقاط</button></div>';
    const toggle=panel.querySelector('#ipad-toggle'),k=panel.querySelector('#ipad-kitchen');toggle.textContent=config.device?'العودة لوسيط الطباعة':'تفعيل طابعة الكاشير على هذا الآيباد';k.hidden=!config.device;k.textContent=config.kitchen?'إرجاع المطبخ للوسيط':'اختبار المطبخ وتفعيله';
    const test=panel.querySelector('#ipad-cash-test');
    test.onclick=async()=>{
@@ -191,6 +406,8 @@ const ipadPrint = (() => {
      notify('أكّدت طابعة الكاشير طباعة الإيصال من '+mode);
     }catch(err){notify(phase+' — '+err.message);}finally{test.disabled=false;}
    };
+   const ck=panel.querySelector('#ipad-claim-key'),csv=panel.querySelector('#ipad-claim-save');
+   if(ck&&csv){ck.value=config.claimKey||'';csv.onclick=()=>{config.claimKey=ck.value.trim();save();notify(config.claimKey?'تم حفظ مفتاح تسجيل نقاط الإيصال':'تم مسح مفتاح النقاط');};}
    toggle.onclick=()=>{if(busy)return;if(config.device){if(!confirm('تحويل الطلبات الجديدة للوسيط؟'))return;config={};}else config={device:crypto.randomUUID(),kitchen:false};save();draw();drain();};
    k.onclick=async()=>{if(config.kitchen){config.kitchen=false;save();draw();return;}k.disabled=true;try{const r=await sb.from('printers').select('ip').eq('role','kitchen').eq('enabled',true).single();if(r.error)throw r.error;await send(r.data.ip,'<text>MR CASHIER - KITCHEN TEST&#10;</text>');if(confirm('هل خرجت ورقة الاختبار من طابعة المطبخ؟'))config.kitchen=true;save();draw();}catch(e){notify('اختبار المطبخ: '+e.message);}finally{k.disabled=false;}};
   }draw();if(!running){running=true;setInterval(()=>{drain();drainTill();},4000);}drain();drainTill();
@@ -203,6 +420,7 @@ const ipadPrint = (() => {
   const items=(order.items||[]).map(i=>({b:i.b||i.n,n:i.n,z:i.z,q:i.q,p:i.p,note:i.note||''}));
   const adj=(order.adjustments||[]).map(a=>({__pos_adjustment:true,n:a.n,kind:a.kind,amount:a.amount}));
   const job={kind:kind,settings:{receipt_notes:true,pickup_notes:true,kitchen_notes:true},order:{number:order.number,day_number:order.day_number,created_at:order.created_at||new Date(order.cts||Date.now()).toISOString(),created_by_name:order.createdByName||'',paid_by_name:order.paidByName||'',order_type:order.type||order.order_type||'dine',method:order.method||'cash',total:order.total,paid:order.paid==null?null:order.paid,customer:order.customer||null,items:items.concat(adj)}};
+  if(kind==='receipt')await ensureClaim(job);
   await send(pr.data.ip,await paperLayout(job,items));
  };
  return {transport,mount};
