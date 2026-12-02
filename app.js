@@ -415,6 +415,7 @@ function qrModules(text, forceMask) {
  }
  window.ipadPrintIsCashierHost=()=>!!config.device;
  window.ipadPrintParkNextSubmit=()=>{parkNextSubmit=true;setTimeout(()=>{parkNextSubmit=false;},15000);};
+ window.ipadPrintOpenDrawer=async()=>{if(!config.device)throw Error('NOT_HOST');const r=await sb.from('printers').select('ip').eq('role','cashier').eq('enabled',true).single();if(r.error)throw r.error;await send(r.data.ip,'<pulse drawer="drawer_1" time="pulse_100"/>',true);};
  window.ipadPrintOrderPaper=async(order,kind)=>{
   const role=kind==='kitchen'?'kitchen':'cashier';
   const pr=await sb.from('printers').select('ip').eq('role',role).eq('enabled',true).single();if(pr.error)throw pr.error;
